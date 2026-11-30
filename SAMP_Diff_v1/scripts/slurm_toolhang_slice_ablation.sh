@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Submit from SAMP_Diff_v1; sbatch --account=YOUR_ACCOUNT this_script
+#SBATCH --job-name=toolhang_slices
+#SBATCH --partition=h200q
+#SBATCH --gres=gpu:1
+#SBATCH --cpus-per-task=16
+#SBATCH --mem=170G
+#SBATCH --time=2-00:00:00
+#SBATCH --output=toolhang_slices-%j.out
+#SBATCH --error=toolhang_slices-%j.err
+
+set -euo pipefail
+cd "${SLURM_SUBMIT_DIR:?submit from SAMP_Diff_v1}"
+PYTHON="${SAMP_PYTHON:-$HOME/.conda/envs/samp-robodiff310/bin/python}"
+test -x "$PYTHON" || { echo '[ERROR] Set SAMP_PYTHON to the correct environment Python'; exit 1; }
+export PYTHONPATH="$PWD:${PYTHONPATH:-}"
+export PYTHONUNBUFFERED=1
+export HYDRA_FULL_ERROR=1
+export MUJOCO_GL="${MUJOCO_GL:-osmesa}"
+export PYOPENGL_PLATFORM="${PYOPENGL_PLATFORM:-osmesa}"
+
+DATASET="${DATASET:-$PWD/data/robomimic/datasets/tool_hang/ph/low_dim_abs.hdf5}"
+RUN_NAME="${RUN_NAME:-toolhang_slice_balance_seed42_v1}"
+MANIFEST="${MANIFEST:-$PWD/data/phase_labels/${RUN_NAME}.json}"
+OUTPUT="$PWD/data/outputs/slice_ablation/$RUN_NAME"
+test -f "$DATASET" || { echo "[ERROR] dataset not found: $DATASET"; exit 1; }
+
+# Fail before loading the full replay buffer if simulator/GPU support is absent.
+"$PYTHON" - <<'PY'
+import torch, robosuite
+from robosuite.environments.base import REGISTERED_ENVS
+assert 'ToolHang' in REGISTERED_ENVS, 'ToolHang is not registered in this environment'
+x = torch.randn(2, 10, 16, device='cuda', requires_grad=True)
+torch.fft.fft(x, dim=-1).abs().mean().backward()
+torch.cuda.synchronize()
+print('[ENV]', robosuite.__version__, torch.__version__, torch.cuda.get_device_name(0))
+PY
+
+if [[ ! -f "$MANIFEST" ]]; then
+  [[ "${ALLOW_WEAK_SLICES:-0}" == 1 ]] || {
+    echo '[ERROR] Supply MANIFEST with validated phase labels, or explicitly set ALLOW_WEAK_SLICES=1.'; exit 1;
+  }
+  "$PYTHON" scripts/prepare_action_slices.py --dataset "$DATASET" --output "$MANIFEST" \
+    --weak-event-labels --stored-actions-absolute
+fi
+
+ARGS=(--dataset "$DATASET" --manifest "$MANIFEST" --output "$OUTPUT"
+      --variant balanced --stored-actions-absolute --epochs 5000 --seed 42
+      --batch-size 64 --n-envs 4 --rollout-every 50 --checkpoint-every 50 --device cuda:0)
+if [[ -n "${BASELINE_CONFIG:-}" ]]; then ARGS+=(--baseline-config "$BASELINE_CONFIG"); fi
+if [[ -f "$OUTPUT/checkpoints/latest.ckpt" ]]; then ARGS+=(--resume); fi
+echo "[RUN] $RUN_NAME"
+echo "[OUTPUT] $OUTPUT"
+echo '[NOTE] This compares sampling only. No online phase labels or profile switching.'
+exec "$PYTHON" -u scripts/train_toolhang_slice_ablation.py "${ARGS[@]}"

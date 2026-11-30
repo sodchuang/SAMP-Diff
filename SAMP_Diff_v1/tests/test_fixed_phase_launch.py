@@ -73,6 +73,10 @@ class LaunchTests(unittest.TestCase):
             self.assertFalse(dataset[1]['history_valid_mask'][3:9].any())
             self.assertEqual(int(dataset[2]['episode_id']), 1)
             self.assertFalse(dataset.get_validation_dataset()[2]['history_valid_mask'].any())
+            dataset.balance_phases = True
+            sampler = dataset.get_training_sampler()
+            self.assertEqual(len(sampler), len(dataset))
+            self.assertIsNone(dataset.get_validation_dataset().get_training_sampler())
 
     def test_sampler_source_hook_and_legacy_path(self):
         # Execute the real sample method with a tiny mock flow integrator;

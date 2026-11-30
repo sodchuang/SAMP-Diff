@@ -6,6 +6,9 @@ Experimental second-paper support: [fixed semantic profiles, episode-local slici
 and per-arm history isolation](SAMP_Diff_v1/FIXED_PHASES.md). Opt-in; existing
 single-task defaults remain unchanged. Online phase detection is not included.
 
+For the **sampling-only ToolHang comparison** (fixed policy and history, no
+profile switching), use [slice ablation instructions](SAMP_Diff_v1/SLICE_ABLATION.md).
+
 ## VM Quick Start
 
 ```bash

@@ -194,7 +194,13 @@ class TrainSampLowdimWorkspace(BaseWorkspace):
                     dataset.gripper_close_threshold,
                     dataset.gripper_close_is_greater,
                 )
-        train_dataloader = DataLoader(dataset, **cfg.dataloader)
+        loader_kwargs = dict(cfg.dataloader)
+        sampler_factory = getattr(dataset, 'get_training_sampler', None)
+        training_sampler = sampler_factory() if callable(sampler_factory) else None
+        if training_sampler is not None:
+            loader_kwargs['shuffle'] = False
+            loader_kwargs['sampler'] = training_sampler
+        train_dataloader = DataLoader(dataset, **loader_kwargs)
         normalizer = dataset.get_normalizer()
 
         # configure validation dataset
@@ -504,6 +510,8 @@ class TrainSampLowdimWorkspace(BaseWorkspace):
                 )
 
             while self.epoch < cfg.training.num_epochs:
+                if training_sampler is not None and hasattr(training_sampler, 'set_epoch'):
+                    training_sampler.set_epoch(self.epoch)
                 freeze_until = cfg.training.get(
                     'freeze_encoder_until_epoch', None)
                 encoder_trainable = (
