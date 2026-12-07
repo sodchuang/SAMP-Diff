@@ -20,10 +20,16 @@ export MUJOCO_GL="${MUJOCO_GL:-osmesa}"
 export PYOPENGL_PLATFORM="${PYOPENGL_PLATFORM:-osmesa}"
 
 DATASET="${DATASET:-$PWD/data/robomimic/datasets/tool_hang/ph/low_dim_abs.hdf5}"
-RUN_NAME="${RUN_NAME:-toolhang_slice_balance_seed42_v1}"
+RUN_NAME="${RUN_NAME:-toolhang_event_mix90_10_seed42_v2}"
+SLICE_VARIANT="${SLICE_VARIANT:-mixed}"
+BALANCE_FRACTION="${BALANCE_FRACTION:-0.10}"
 MANIFEST="${MANIFEST:-$PWD/data/phase_labels/${RUN_NAME}.json}"
 OUTPUT="$PWD/data/outputs/slice_ablation/$RUN_NAME"
 test -f "$DATASET" || { echo "[ERROR] dataset not found: $DATASET"; exit 1; }
+[[ "$RUN_NAME" =~ ^[a-zA-Z0-9_.-]+$ ]] || { echo '[ERROR] invalid RUN_NAME'; exit 1; }
+mkdir -p "$PWD/data/outputs/slice_ablation/.locks"
+exec 9>"$PWD/data/outputs/slice_ablation/.locks/${RUN_NAME}.lock"
+flock -n 9 || { echo "[ERROR] $RUN_NAME already has an active job"; exit 1; }
 
 # Fail before loading the full replay buffer if simulator/GPU support is absent.
 "$PYTHON" - <<'PY'
@@ -45,7 +51,8 @@ if [[ ! -f "$MANIFEST" ]]; then
 fi
 
 ARGS=(--dataset "$DATASET" --manifest "$MANIFEST" --output "$OUTPUT"
-      --variant balanced --stored-actions-absolute --epochs 5000 --seed 42
+      --variant "$SLICE_VARIANT" --balance-fraction "$BALANCE_FRACTION"
+      --stored-actions-absolute --epochs 5000 --seed 42
       --batch-size 64 --n-envs 4 --rollout-every 50 --checkpoint-every 50 --device cuda:0)
 if [[ -n "${BASELINE_CONFIG:-}" ]]; then ARGS+=(--baseline-config "$BASELINE_CONFIG"); fi
 if [[ -f "$OUTPUT/checkpoints/latest.ckpt" ]]; then ARGS+=(--resume); fi

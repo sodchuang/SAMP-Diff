@@ -53,16 +53,17 @@ def build_config(args):
         cfg.data_split.seed = args.seed
         if cfg.task.dataset.get('episode_prefix_enabled', False) or cfg.task.dataset.get('event_oversample_enabled', False):
             raise ValueError('prefix/event oversampling must be off for the sampling-only baseline')
-        if args.variant == 'balanced':
+        if args.variant in ('balanced', 'mixed'):
             if not args.manifest:
-                raise ValueError('--manifest is required for balanced sampling')
+                raise ValueError('--manifest is required for balanced/mixed sampling')
             manifest = pathlib.Path(args.manifest).expanduser().resolve()
             base = OmegaConf.to_container(cfg.task.dataset, resolve=True)
             cfg.task.dataset = {
                 '_target_': 'diffusion_policy.dataset.sliced_robomimic_dataset.SlicedRobomimicDataset',
                 'dataset': base, 'manifest_path': str(manifest), 'action_dim': 10,
                 'n_obs_steps': cfg.n_obs_steps, 'n_action_steps': cfg.n_action_steps,
-                'balance_phases': True, 'sampler_seed': args.seed}
+                'balance_phases': True, 'sampler_seed': args.seed,
+                'balance_fraction': 1.0 if args.variant == 'balanced' else args.balance_fraction}
         cfg.training.seed = args.seed
         cfg.data_split.seed = args.seed
         cfg.training.device = args.device
@@ -90,7 +91,9 @@ def main():
     parser.add_argument('--manifest')
     parser.add_argument('--baseline-config', help='optional original baseline .hydra/config.yaml')
     parser.add_argument('--output', required=True)
-    parser.add_argument('--variant', choices=['baseline', 'balanced'], default='balanced')
+    parser.add_argument('--variant', choices=['baseline', 'balanced', 'mixed'], default='mixed')
+    parser.add_argument('--balance-fraction', type=float, default=0.1,
+                        help='supplement fraction for mixed only; default 90%% original + 10%% balanced')
     parser.add_argument('--stored-actions-absolute', action='store_true')
     parser.add_argument('--epochs', type=int, default=5000)
     parser.add_argument('--seed', type=int, default=42)
@@ -102,12 +105,16 @@ def main():
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
+    if not 0 <= args.balance_fraction <= 1:
+        parser.error('--balance-fraction must be finite and between 0 and 1')
     from omegaconf import OmegaConf
     output = pathlib.Path(args.output).expanduser().resolve()
     if output.exists() and not args.resume:
         raise FileExistsError('use a new output directory; existing runs are never overwritten')
     config_dir = output / 'launch_config'
     record = vars(args).copy()
+    record['effective_balance_fraction'] = (args.balance_fraction if args.variant == 'mixed'
+                                             else float(args.variant == 'balanced'))
     if args.manifest:
         path = pathlib.Path(args.manifest).expanduser()
         record['manifest_sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -118,6 +125,9 @@ def main():
         if not checkpoint.is_file() or not protocol.is_file():
             raise FileNotFoundError('resume requires latest.ckpt and sampling_protocol.json')
         saved = json.loads(protocol.read_text(encoding='utf-8'))
+        legacy_fraction = float(saved.get('variant') == 'balanced')
+        if saved.get('effective_balance_fraction', legacy_fraction) != record['effective_balance_fraction']:
+            raise ValueError('resume protocol mismatch: effective_balance_fraction; use a NEW run for a new recipe')
         # A timed-out job resumes the SAME experiment, not a new sampling recipe.
         for key in ('variant', 'seed', 'batch_size', 'epochs', 'rollout_every', 'checkpoint_every',
                     'n_envs', 'manifest_sha256', 'stored_actions_absolute'):

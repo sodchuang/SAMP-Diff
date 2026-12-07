@@ -12,12 +12,14 @@ from diffusion_policy.common.phase_balanced_sampler import PhaseBalancedSampler
 
 class SlicedRobomimicDataset(BaseLowdimDataset):
     def __init__(self, dataset, manifest_path, action_dim, n_obs_steps, n_action_steps,
-                 mode='selective', profiles=None, balance_phases=False, sampler_seed=42):
+                 mode='selective', profiles=None, balance_phases=False, sampler_seed=42,
+                 balance_fraction=1.0):
         self.dataset = dataset
         self.n_obs_steps = int(n_obs_steps)
         self.stride = int(n_action_steps)
         self.balance_phases = bool(balance_phases)
         self.sampler_seed = int(sampler_seed)
+        self.balance_fraction = float(balance_fraction)
         self.engine = FixedPhasePrior(action_dim, self.stride, mode=mode, profiles=profiles)
         with open(manifest_path, encoding='utf-8') as file:
             self.manifest = json.load(file)
@@ -86,10 +88,11 @@ class SlicedRobomimicDataset(BaseLowdimDataset):
             _, demo, step = self._context(index)
             keys.append(tuple(phase_at(demo['arms'][f'arm{arm}'], step)
                               for arm in range(self.engine.n_arms)))
-        sampler = PhaseBalancedSampler(keys, self.sampler_seed)
+        sampler = PhaseBalancedSampler(keys, self.sampler_seed, self.balance_fraction)
         print(f'[Slices] phase_source={self.manifest.get("phase_source", "unspecified")} '
               f'train_windows={len(keys)} joint_phase_counts={sampler.counts}; '
-              'balanced WITH replacement, unchanged epoch length')
+              f'original={1-self.balance_fraction:.0%}, balanced_supplement={self.balance_fraction:.0%}; '
+              'unchanged epoch length, original subset without replacement')
         return sampler
 
     def get_validation_dataset(self):

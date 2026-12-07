@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import h5py
 import numpy as np
@@ -33,6 +34,26 @@ class SliceAblationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             PhaseBalancedSampler([])
 
+    def test_mixed_recipe_preserves_original_mass_and_budget(self):
+        keys = [(0,)]*9900 + [(1,)]*100
+        sampler = PhaseBalancedSampler(keys, seed=42, balance_fraction=.1)
+        with patch('torch.multinomial', wraps=torch.multinomial) as balanced_draw:
+            draw = list(sampler)
+        self.assertEqual(balanced_draw.call_args.args[1], 1000)
+        self.assertEqual(len(draw), 10000)
+        self.assertGreaterEqual(len(set(draw)), 9000)
+        # Minority expected mass: .9*.01 + .1*.5 = .059, not .5.
+        self.assertTrue(400 < sum(i >= 9900 for i in draw) < 800)
+        sampler.set_epoch(7)
+        restored = PhaseBalancedSampler(keys, seed=42, balance_fraction=.1)
+        restored.set_epoch(7)
+        self.assertEqual(list(sampler), list(restored))
+        pure_original = list(PhaseBalancedSampler(keys, balance_fraction=0))
+        self.assertEqual(len(set(pure_original)), 10000)
+        for ratio in (-.1, 1.1, float('nan'), float('inf')):
+            with self.assertRaises(ValueError):
+                PhaseBalancedSampler(keys, balance_fraction=ratio)
+
     def test_config_comparison_and_resume_guards(self):
         with tempfile.TemporaryDirectory() as temporary:
             folder = pathlib.Path(temporary)
@@ -58,7 +79,7 @@ class SliceAblationTests(unittest.TestCase):
                 for key, value in extra.items():
                     result += ['--'+key] + ([] if value is True else [str(value)])
                 return subprocess.run(result, capture_output=True, text=True)
-            for variant in ('baseline', 'balanced'):
+            for variant in ('baseline', 'balanced', 'mixed'):
                 result = command(variant)
                 self.assertEqual(result.returncode, 0, result.stderr)
             baseline = OmegaConf.load(folder / 'baseline/launch_config/config.yaml')
@@ -66,6 +87,12 @@ class SliceAblationTests(unittest.TestCase):
             for key in ('policy', 'training', 'dataloader', 'val_dataloader', 'data_split'):
                 self.assertEqual(OmegaConf.to_container(baseline[key]), OmegaConf.to_container(balanced[key]))
             self.assertEqual(balanced.task.dataset.dataset, baseline.task.dataset)
+            mixed = OmegaConf.load(folder / 'mixed/launch_config/config.yaml')
+            self.assertEqual(mixed.task.dataset.balance_fraction, .1)
+            self.assertEqual(balanced.task.dataset.balance_fraction, 1.)
+            for key in ('policy', 'training', 'dataloader', 'val_dataloader', 'data_split'):
+                self.assertEqual(OmegaConf.to_container(baseline[key]), OmegaConf.to_container(mixed[key]))
+            self.assertEqual(mixed.task.dataset.dataset, baseline.task.dataset)
             self.assertTrue(balanced.task.dataset.balance_phases)
             self.assertFalse(balanced.policy.fixed_phase_prior_params.enabled)
             self.assertEqual(balanced.policy.history_training_mode, 'aligned')
@@ -79,6 +106,11 @@ class SliceAblationTests(unittest.TestCase):
             self.assertTrue(resumed.training.resume)
             self.assertEqual(pathlib.Path(resumed.training.resume_from_path), checkpoint.resolve())
             self.assertNotEqual(command('balanced', resume=True, seed=43).returncode, 0)
+            mixed_checkpoint = folder / 'mixed/checkpoints/latest.ckpt'
+            mixed_checkpoint.parent.mkdir()
+            torch.save({'test_only': True}, mixed_checkpoint)
+            self.assertEqual(command('mixed', resume=True).returncode, 0)
+            self.assertNotEqual(command('mixed', resume=True, **{'balance-fraction': .2}).returncode, 0)
 
 
 if __name__ == '__main__':

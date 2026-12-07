@@ -1,10 +1,43 @@
 # ToolHang: sampling-only slice ablation
 
+## Recommended next pilot: 90/10 mixed sampling
+
+The next recipe is `--variant mixed --balance-fraction 0.10`: each epoch takes
+90% of its windows from a uniform subset WITHOUT replacement, then adds 10%
+inverse-phase-count draws WITH replacement and shuffles their union. Counts are
+rounded to integer windows; epoch length and optimizer update budget are unchanged.
+This means original **window distribution**, not replaying entire demonstrations
+as one training sample. Continuous action chunks, including stage boundaries,
+are unchanged. The original 100% balanced recipe remains available explicitly
+as `--variant balanced`; baseline has no supplemental sampler.
+
+The 90/10 choice is an unvalidated conservative hypothesis, not a success-rate
+guarantee. It still uses the same weak event labels unless reviewed annotations
+are supplied. No new source profiles, boundary history rules, phase loss or
+inference steps are enabled. Start a NEW experiment rather than inheriting the
+degraded balanced model. Model, optimizer and EMA initialize as in baseline.
+
+Slurm now defaults to this mixed recipe and a NEW run name:
+
+```bash
+export RUN_NAME=toolhang_event_mix90_10_seed42_v2
+export SLICE_VARIANT=mixed
+export BALANCE_FRACTION=0.10
+export ALLOW_WEAK_SLICES=1
+sbatch --account=ChingWenMa scripts/slurm_toolhang_slice_ablation.sh
+```
+
+Set DATASET and SAMP_PYTHON as below. Use the same RUN_NAME and ratio only when
+resuming this new experiment; changing the saved mixture ratio is rejected.
+A run lock prevents two active Slurm jobs from writing the same output. To resume
+an OLD fully balanced run explicitly set `SLICE_VARIANT=balanced` and its old
+RUN_NAME; do not use that model as the new mixed run's starting checkpoint.
+
 This is a separate experiment from `train_fixed_phase_task.py`. That earlier
 launcher trains phase-dependent source profiles and requires an online phase
 provider for deployment. Do not use it to claim an isolated slicing effect.
 
-Here baseline vs balanced differs only in training-window sampling. One fixed
+Here baseline vs balanced vs mixed differs only in training-window sampling. One fixed
 SAMP policy, its group spectral constants, aligned history, action horizon,
 execution chunk and inference steps stay unchanged. Phase IDs are NOT consumed
 by the policy and are NOT supplied at eval. Validation uses its original windows.
@@ -48,7 +81,7 @@ python scripts/train_toolhang_slice_ablation.py \
   --dataset /path/low_dim_abs.hdf5 \
   --manifest data/phase_labels/toolhang_events.json \
   --output data/outputs/slice_ablation/toolhang_balanced_seed42_v1 \
-  --variant balanced --stored-actions-absolute
+  --variant mixed --balance-fraction 0.10 --stored-actions-absolute
 ```
 
 Optional `--baseline-config /path/to/original/.hydra/config.yaml` copies the
@@ -56,7 +89,7 @@ actual reference policy/optimizer settings. Otherwise defaults match the
 fixed ToolHang baseline command in this study: batch64, seed42, 5000 epochs,
 aligned group history, no latch/phase loss/profile switching, eval every50 on
 50 test episodes with4 videos, checkpoints every50. Both variants can be
-launched with this same script (`--variant baseline|balanced`). For a controlled
+launched with this same script (`--variant baseline|balanced|mixed`). For a controlled
 comparison use the same dataset, split, update budget and eval seeds. A previous
 0.36 report is user-reported, not a result reproduced by these scripts.
 
@@ -71,7 +104,9 @@ workspace resume path; it never starts over silently or changes the LR horizon.
 ```bash
 export SAMP_PYTHON="$HOME/.conda/envs/samp-robodiff310/bin/python"
 export DATASET="$PWD/data/robomimic/datasets/tool_hang/ph/low_dim_abs.hdf5"
-export RUN_NAME=toolhang_event_balance_seed42_v1
+export RUN_NAME=toolhang_event_mix90_10_seed42_v2
+export SLICE_VARIANT=mixed
+export BALANCE_FRACTION=0.10
 export ALLOW_WEAK_SLICES=1   # explicit pilot label choice
 sbatch --account=ChingWenMa scripts/slurm_toolhang_slice_ablation.sh
 ```
