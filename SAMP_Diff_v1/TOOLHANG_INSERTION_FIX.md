@@ -1,0 +1,131 @@
+# ToolHang insertion-focus pilot (no trained improvement claim)
+
+## Confirmed evidence vs hypotheses
+
+The user's50-episode results report baseline epoch1750: grasp/lift100%,
+insert48%,full22%; mixed epoch3700: grasp/lift100%,insert2%,full0%. Jerk and
+boundary MSE are lower for the latter. These are different checkpoints with
+incomplete policy-RNG/build provenance; they do NOT isolate the causal effect of
+sampling. The original school baseline code was never pushed: no GitHub commit
+or historical branch is claimed to reproduce that checkpoint's source exactly.
+Existing baseline experiments/configurations and success predicates are untouched.
+
+Code inspection confirms:
+
+1. The old event labeler calls a fixed12-step interval before gripper opening
+   `align`. It does NOT measure frame-to-stand alignment or assembly. The10%
+   balanced supplement therefore has no verified correspondence to insertion.
+2. The mixed sampler retains the epoch window count, original90% subset and
+   real episode-local chunks, but its supplement distributes mass among weak
+   phase labels, not specifically successful insertion approach windows.
+3. Current ToolHang uses horizon16,obs2,execution8,zero latency and aligned group
+   history shift8. The OA convention executes `[To-1:To-1+8]`. No confirmed
+   arithmetic offset bug was found in this configuration. Training uses aligned
+   teacher-forced history with a held tail, not an actual predicted prior;
+   that train/inference gap remains a hypothesis, not changed in this pilot.
+4. SequenceSampler repeats episode endpoints for padding and does not cross
+   episodes. The new supplement rejects windows whose EXECUTED range is padded;
+   original sampling and original chunk contents are preserved.
+5. The existing normalizer computes replay-buffer statistics across loaded
+   episodes, including held-out validation episodes. `normalizer_use_full_dataset`
+   is not a train-only statistics switch. This is a shared baseline limitation,
+   not demonstrated to explain the sampling difference; it is not silently
+   changed in only one comparison arm.
+
+We cannot identify XYZ, rotation noise, or history as the dominant causal source
+from a single128px video. The selected fix changes only supplement selection,
+not model architecture, parameter noise, group loss weights, action steps, latch,
+success thresholds, or history handling. It is not a phase-routing system.
+
+## New data preparation
+
+`prepare_toolhang_insertion_windows.py` restores each recorded simulator state
+WITHOUT loading incompatible old XML. It verifies all recorded low-dim observation
+vectors against the restored state and reads the existing native
+`_check_frame_assembled()` predicate. The first10 consecutive true states anchor
+the event (matching the current eval insertion hold default). The window starts
+96 control steps earlier and ends16 steps after confirmation. These are explicit
+pilot window lengths, NOT validated optimal semantic boundaries or global time8s.
+
+The first3 demos additionally receive sampled ONE-STEP action replay checks
+around approach/insertion. Defaults reject observation differences above1e-4,
+EEF position error above1cm, rotation error above0.1rad, or event coverage below90%.
+These audit tolerances do NOT change environment success. They are preliminary
+compatibility gates, not a full trajectory replay guarantee. Failed audits write
+`.audit.json` but DO NOT create an accepted manifest or start training.
+
+Manifest hashes bind each demo's states,actions,and low-dimensional observations.
+Offline future event labels select training samples only; eval never receives
+ground-truth phase/assembly state. No HDF5 actions or metadata are rewritten.
+
+## Training semantics
+
+`InsertionFocusedDataset` delegates unmodified actions, observations, normalizer
+and validation windows to the original loader. Each epoch samples90% of original
+windows uniformly without replacement and10% only from eligible insertion windows
+with replacement, then shuffles. Epoch length and optimizer update count remain
+unchanged. The ENTIRE ToolHang demonstration remains available, including tool
+pickup and hanging; this is not an insert-only cropped dataset.
+
+Eligible execution ranges must fit inside both the event window and real episode
+frames. The sampler uses only the training split. A private seed+epoch generator
+preserves its sampling rule on resume. `sampling_audit/sampling_audit.json` records
+original/expected/actual focus mass,counts,unique windows,and representative index
+mappings. Up to6 raw continuous chunks are exported as NPZ for inspection. The
+10% is a supplemental draw fraction, not a guarantee of10% total insertion data.
+
+## H200 workflow
+
+In the correct school checkout and compatible environment:
+
+```bash
+cd ~/SAMP-Diff-github
+git pull --ff-only
+cd SAMP_Diff_v1
+export SAMP_PYTHON="$HOME/.conda/envs/samp-robodiff310/bin/python"
+export DATASET="$PWD/data/robomimic/datasets/tool_hang/ph/low_dim_abs.hdf5"
+export RUN_NAME=toolhang_native_insert_focus_seed42_v3
+export PREPARE_ONLY=1
+sbatch --account=ChingWenMa scripts/slurm_toolhang_insert_focus.sh
+```
+
+First inspect `data/insertion_windows/${RUN_NAME}.json.audit.json` and successful
+event indices/traces. This submission does preparation only, no training. Once
+that audit passes and you approve its windows:
+
+```bash
+export PREPARE_ONLY=0
+sbatch --account=ChingWenMa scripts/slurm_toolhang_insert_focus.sh
+```
+
+The same script then starts a NEW5000-epoch full-task run with fixed group HG,
+batch64,seed42,6 flow steps,eval/checkpoint every50,50test episodes and4videos.
+Original baseline flags are the same as the existing launcher; exact school
+baseline matching still requires its saved config via BASELINE_CONFIG. Use a new
+run name, not the old degraded mixed checkpoint. A stopped run resumes only with
+a valid latest checkpoint and unchanged protocol. No automatic Slurm resubmission.
+Artifacts remain under data/outputs/slice_ablation/$RUN_NAME; check disk quota.
+
+For a direct command use train_toolhang_slice_ablation.py with
+`--variant insert_focus --balance-fraction .1 --manifest VERIFIED.json` and the
+usual dataset/output/seed flags. Weak or failed manifests are rejected.
+
+## Comparable evaluation
+
+eval.py now accepts optional `--policy-seed 42`, separately from the environment
+`--test-start-seed 100000`. It records checkpoint absolute path,SHA256,size and
+policy seed in eval_log.json and saves eval_config.yaml. Default policy seed stays
+None for compatibility. Re-evaluate matched checkpoints with identical versions,
+n_envs,horizons,episodes/seeds,EMA choice and policy seed before causal claims.
+Do not select a model based solely on smoothness or change task success rules.
+
+## Verification limits
+
+CPU tests use synthetic HDF5, the real SequenceSampler method bodies and real
+PyTorch DataLoader. They check event stability, nontruncated approach context,
+execution offsets, padding/episode boundaries, split isolation, unchanged chunks
+and normalizer delegation, sampled mass, resume RNG, audit failure gates and
+source digest validation. Mock simulation tests validate audit logic ONLY.
+No real ToolHang training or formal rollout evaluation was run in this Windows
+workspace. The three user-provided state checks are not our action replay test.
+No insert/full success improvement or0.8 result is claimed.

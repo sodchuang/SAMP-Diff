@@ -9,6 +9,10 @@ single-task defaults remain unchanged. Online phase detection is not included.
 For the **sampling-only ToolHang comparison** (fixed policy and history, no
 profile switching), use [slice ablation instructions](SAMP_Diff_v1/SLICE_ABLATION.md).
 
+For the new **native insertion-event focus** pilot (replacing weak gripper labels
+in the supplement), see [audit, training and limitations](SAMP_Diff_v1/TOOLHANG_INSERTION_FIX.md).
+No trained success-rate improvement is claimed; original sampling modes remain available.
+
 ## VM Quick Start
 
 ```bash

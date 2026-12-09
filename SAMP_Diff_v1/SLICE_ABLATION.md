@@ -1,5 +1,10 @@
 # ToolHang: sampling-only slice ablation
 
+For the newer insertion-priority run, use [TOOLHANG_INSERTION_FIX.md](TOOLHANG_INSERTION_FIX.md).
+It replaces the weak-label supplement with native-event-audited insertion windows.
+The recipes below are retained as historical/controlled comparisons, not silently
+converted into the new experiment.
+
 ## Recommended next pilot: 90/10 mixed sampling
 
 The next recipe is `--variant mixed --balance-fraction 0.10`: each epoch takes

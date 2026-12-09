@@ -17,14 +17,39 @@ import torch
 import dill
 import wandb
 import json
+import hashlib
+import random
 import numpy as np
 from omegaconf import open_dict
+from omegaconf import OmegaConf
 from diffusion_policy.workspace.base_workspace import BaseWorkspace
 
 try:
     from scipy.fftpack import dct as scipy_dct
 except Exception:
     scipy_dct = None
+
+
+def _seed_eval(seed):
+    if seed is not None:
+        random.seed(seed)
+        np.random.seed(seed)
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+
+
+def _checkpoint_fingerprint(path):
+    path = pathlib.Path(path).resolve()
+    before = path.stat()
+    digest = hashlib.sha256()
+    with path.open('rb') as file:
+        for chunk in iter(lambda: file.read(1024*1024), b''):
+            digest.update(chunk)
+    after = path.stat()
+    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        raise RuntimeError('checkpoint changed during hashing; evaluate a fixed epoch file')
+    return dict(path=str(path), bytes=after.st_size, mtime_ns=after.st_mtime_ns, sha256=digest.hexdigest())
 
 
 def _json_safe(value):
@@ -248,6 +273,8 @@ class EvalObservationNoise:
 @click.option('--dataset-path', default=None,
               type=click.Path(exists=True, dir_okay=False, resolve_path=True),
               help='Local HDF5 path for eval; overrides the path saved on another machine.')
+@click.option('--policy-seed', default=None, type=click.IntRange(min=0, max=2**32-1),
+              help='Seed policy generation RNG separately from the environment episode seeds.')
 @click.option('--overwrite', is_flag=True, help='Overwrite output_dir without asking.')
 @click.option('--gripper-latch', is_flag=True, help='Enable eval-only soft gripper close latch.')
 @click.option('--gripper-min-close-steps', default=2, type=int)
@@ -287,6 +314,7 @@ def main(
         output_dir,
         device,
         dataset_path,
+        policy_seed,
         overwrite,
         gripper_latch,
         gripper_min_close_steps,
@@ -310,7 +338,12 @@ def main(
     pathlib.Path(output_dir).mkdir(parents=True, exist_ok=True)
     
     # load checkpoint
-    payload = torch.load(open(checkpoint, 'rb'), pickle_module=dill)
+    checkpoint_info = _checkpoint_fingerprint(checkpoint)
+    with open(checkpoint, 'rb') as checkpoint_file:
+        payload = torch.load(checkpoint_file, pickle_module=dill)
+    loaded_stat = pathlib.Path(checkpoint).stat()
+    if (loaded_stat.st_size, loaded_stat.st_mtime_ns) != (checkpoint_info['bytes'], checkpoint_info['mtime_ns']):
+        raise RuntimeError('checkpoint changed while loading; evaluate a fixed epoch file')
     cfg = payload['cfg']
     if gripper_latch:
         with open_dict(cfg.policy):
@@ -365,10 +398,14 @@ def main(
     env_runner = hydra.utils.instantiate(
         cfg.task.env_runner,
         output_dir=output_dir)
+    OmegaConf.save(cfg, pathlib.Path(output_dir)/'eval_config.yaml')
+    _seed_eval(policy_seed)
     runner_log = env_runner.run(policy)
     if profiler is not None:
         runner_log.update(profiler.summary())
     runner_log.update({
+        'eval/checkpoint': checkpoint_info,
+        'eval/policy_seed': policy_seed,
         'eval/dataset_path': cfg.task.env_runner.get('dataset_path', None),
         'eval/obs_noise_std': float(obs_noise_std),
         'eval/obs_noise_seed': obs_noise_seed,

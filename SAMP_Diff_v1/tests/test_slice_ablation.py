@@ -70,6 +70,7 @@ class SliceAblationTests(unittest.TestCase):
                                  ('robot0_eef_quat', 4), ('robot0_gripper_qpos', 2)]:
                     obs[key] = np.zeros((8, dim))
             manifest.write_text(json.dumps({'schema_version': 1, 'phase_source': 'manual',
+                'kind': 'toolhang_native_insertion_windows', 'verification': {'passed': True},
                 'action_dim': 10, 'demos': {'demo_0': {'length': 8, 'arms': {'arm0': [
                     {'start': 0, 'end': 8, 'phase': 'grasp'}]}}}}), encoding='utf-8')
             def command(variant, **extra):
@@ -79,7 +80,7 @@ class SliceAblationTests(unittest.TestCase):
                 for key, value in extra.items():
                     result += ['--'+key] + ([] if value is True else [str(value)])
                 return subprocess.run(result, capture_output=True, text=True)
-            for variant in ('baseline', 'balanced', 'mixed'):
+            for variant in ('baseline', 'balanced', 'mixed', 'insert_focus'):
                 result = command(variant)
                 self.assertEqual(result.returncode, 0, result.stderr)
             baseline = OmegaConf.load(folder / 'baseline/launch_config/config.yaml')
@@ -93,6 +94,11 @@ class SliceAblationTests(unittest.TestCase):
             for key in ('policy', 'training', 'dataloader', 'val_dataloader', 'data_split'):
                 self.assertEqual(OmegaConf.to_container(baseline[key]), OmegaConf.to_container(mixed[key]))
             self.assertEqual(mixed.task.dataset.dataset, baseline.task.dataset)
+            focus = OmegaConf.load(folder / 'insert_focus/launch_config/config.yaml')
+            self.assertEqual(focus.task.dataset.dataset, baseline.task.dataset)
+            self.assertEqual(focus.task.dataset.focus_fraction,.1)
+            for key in ('policy', 'training', 'dataloader', 'val_dataloader', 'data_split'):
+                self.assertEqual(OmegaConf.to_container(baseline[key]), OmegaConf.to_container(focus[key]))
             self.assertTrue(balanced.task.dataset.balance_phases)
             self.assertFalse(balanced.policy.fixed_phase_prior_params.enabled)
             self.assertEqual(balanced.policy.history_training_mode, 'aligned')

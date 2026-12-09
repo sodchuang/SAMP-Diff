@@ -64,6 +64,24 @@ def build_config(args):
                 'n_obs_steps': cfg.n_obs_steps, 'n_action_steps': cfg.n_action_steps,
                 'balance_phases': True, 'sampler_seed': args.seed,
                 'balance_fraction': 1.0 if args.variant == 'balanced' else args.balance_fraction}
+        elif args.variant == 'insert_focus':
+            if not args.manifest:
+                raise ValueError('--manifest from prepare_toolhang_insertion_windows.py is required')
+            if cfg.n_latency_steps != 0:
+                raise ValueError('insert_focus currently requires zero action latency')
+            verification = json.loads(pathlib.Path(args.manifest).expanduser().read_text(encoding='utf-8'))
+            if (verification.get('kind') != 'toolhang_native_insertion_windows'
+                    or not verification.get('verification', {}).get('passed', False)):
+                raise ValueError('insert_focus refuses weak labels or failed replay audits')
+            base = OmegaConf.to_container(cfg.task.dataset, resolve=True)
+            cfg.task.dataset = {
+                '_target_': 'diffusion_policy.dataset.insertion_focused_dataset.InsertionFocusedDataset',
+                'dataset': base, 'dataset_path': str(dataset),
+                'manifest_path': str(pathlib.Path(args.manifest).expanduser().resolve()),
+                'n_obs_steps': cfg.n_obs_steps, 'n_action_steps': cfg.n_action_steps,
+                'oa_step_convention': cfg.oa_step_convention,
+                'focus_fraction': args.balance_fraction, 'sampler_seed': args.seed,
+                'audit_dir': str(pathlib.Path(args.output).expanduser().resolve()/'sampling_audit')}
         cfg.training.seed = args.seed
         cfg.data_split.seed = args.seed
         cfg.training.device = args.device
@@ -91,7 +109,7 @@ def main():
     parser.add_argument('--manifest')
     parser.add_argument('--baseline-config', help='optional original baseline .hydra/config.yaml')
     parser.add_argument('--output', required=True)
-    parser.add_argument('--variant', choices=['baseline', 'balanced', 'mixed'], default='mixed')
+    parser.add_argument('--variant', choices=['baseline', 'balanced', 'mixed', 'insert_focus'], default='mixed')
     parser.add_argument('--balance-fraction', type=float, default=0.1,
                         help='supplement fraction for mixed only; default 90%% original + 10%% balanced')
     parser.add_argument('--stored-actions-absolute', action='store_true')
@@ -113,7 +131,7 @@ def main():
         raise FileExistsError('use a new output directory; existing runs are never overwritten')
     config_dir = output / 'launch_config'
     record = vars(args).copy()
-    record['effective_balance_fraction'] = (args.balance_fraction if args.variant == 'mixed'
+    record['effective_balance_fraction'] = (args.balance_fraction if args.variant in ('mixed', 'insert_focus')
                                              else float(args.variant == 'balanced'))
     if args.manifest:
         path = pathlib.Path(args.manifest).expanduser()
