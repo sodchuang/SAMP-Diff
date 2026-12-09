@@ -245,6 +245,9 @@ class EvalObservationNoise:
 @click.option('-c', '--checkpoint', required=True)
 @click.option('-o', '--output_dir', required=True)
 @click.option('-d', '--device', default='cuda:0')
+@click.option('--dataset-path', default=None,
+              type=click.Path(exists=True, dir_okay=False, resolve_path=True),
+              help='Local HDF5 path for eval; overrides the path saved on another machine.')
 @click.option('--overwrite', is_flag=True, help='Overwrite output_dir without asking.')
 @click.option('--gripper-latch', is_flag=True, help='Enable eval-only soft gripper close latch.')
 @click.option('--gripper-min-close-steps', default=2, type=int)
@@ -283,6 +286,7 @@ def main(
         checkpoint,
         output_dir,
         device,
+        dataset_path,
         overwrite,
         gripper_latch,
         gripper_min_close_steps,
@@ -322,6 +326,7 @@ def main(
                 }
             }
     runner_overrides = {
+        'dataset_path': dataset_path,
         'n_envs': n_envs,
         'n_test': n_test,
         'n_train': n_train,
@@ -338,6 +343,7 @@ def main(
         for key, value in runner_overrides.items():
             if value is not None:
                 cfg.task.env_runner[key] = value
+    print('[Eval] dataset:', cfg.task.env_runner.get('dataset_path', 'not applicable'))
     cls = hydra.utils.get_class(cfg._target_)
     workspace = cls(cfg, output_dir=output_dir)
     workspace: BaseWorkspace
@@ -363,6 +369,7 @@ def main(
     if profiler is not None:
         runner_log.update(profiler.summary())
     runner_log.update({
+        'eval/dataset_path': cfg.task.env_runner.get('dataset_path', None),
         'eval/obs_noise_std': float(obs_noise_std),
         'eval/obs_noise_seed': obs_noise_seed,
         'eval/stack_stop_on_success': bool(
