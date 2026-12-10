@@ -117,6 +117,11 @@ class SliceAblationTests(unittest.TestCase):
             torch.save({'test_only': True}, mixed_checkpoint)
             self.assertEqual(command('mixed', resume=True).returncode, 0)
             self.assertNotEqual(command('mixed', resume=True, **{'balance-fraction': .2}).returncode, 0)
+            result = command('insert_focus', output=folder/'focus_trainonly', **{'train-only': True})
+            self.assertEqual(result.returncode,0,result.stderr)
+            train_only = OmegaConf.load(folder/'focus_trainonly/launch_config/config.yaml')
+            self.assertIsNone(train_only.training.rollout_every)
+            self.assertEqual(train_only.policy,focus.policy)
 
 
 if __name__ == '__main__':

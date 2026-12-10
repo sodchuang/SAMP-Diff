@@ -76,6 +76,49 @@ mappings. Up to6 raw continuous chunks are exported as NPZ for inspection. The
 
 ## H200 workflow
 
+### Train-only school / simulation on laboratory machine
+
+The insertion-focus Slurm launcher now defaults to `TRAIN_ONLY=1`. It NEVER
+constructs MuJoCo workers, runs task eval, or records videos at school. It requires
+a native insertion JSON prepared using the LAB machine's known dataset/env.
+Only that small JSON must be copied; the same existing HDF5 stays on each machine.
+The manifest's per-demo digests reject nonmatching copies.
+
+On the laboratory Linux machine, from SAMP_Diff_v1:
+
+```bash
+python -u scripts/prepare_toolhang_insertion_windows.py \
+  --dataset data/robomimic/datasets/tool_hang/ph/low_dim_abs.hdf5 \
+  --output data/insertion_windows/toolhang_native_insert_windows_v1.json \
+  --stored-actions-absolute
+```
+
+This is OFFLINE data preparation/one-step replay, not model eval or training.
+If it passes, upload `toolhang_native_insert_windows_v1.json` into the school's
+`SAMP_Diff_v1/data/insertion_windows/`. Then submit at school:
+
+```bash
+export TRAIN_ONLY=1
+export PREPARE_ONLY=0
+export RUN_NAME=toolhang_native_insert_focus_seed42_v3_trainonly
+export MANIFEST="$PWD/data/insertion_windows/toolhang_native_insert_windows_v1.json"
+sbatch --account=ChingWenMa scripts/slurm_toolhang_insert_focus.sh
+```
+
+Other SAMP_PYTHON/DATASET settings below still apply. Training saves checkpoints
+every50; no insert/full scores or videos are generated. Score=0 components in
+legacy checkpoint filenames are placeholders in train-only mode, NOT evaluated
+failure rates. A missing-test-score top-k warning is likewise not an eval result.
+Download fixed epoch checkpoints and run eval.py on the lab machine with the
+local --dataset-path and a fixed --policy-seed. No follow-up eval job is submitted.
+Use a new run name: resuming an eval-enabled run as train-only is rejected.
+
+### Optional school-side audit/eval mode (not the user's default workflow)
+
+The previous two-step audit/eval-enabled workflow remains opt-in: set
+`TRAIN_ONLY=0` explicitly for ALL commands below. Do not use it when the school
+cluster is intended for training only.
+
 In the correct school checkout and compatible environment:
 
 ```bash
@@ -86,6 +129,7 @@ export SAMP_PYTHON="$HOME/.conda/envs/samp-robodiff310/bin/python"
 export DATASET="$PWD/data/robomimic/datasets/tool_hang/ph/low_dim_abs.hdf5"
 export RUN_NAME=toolhang_native_insert_focus_seed42_v3
 export PREPARE_ONLY=1
+export TRAIN_ONLY=0
 sbatch --account=ChingWenMa scripts/slurm_toolhang_insert_focus.sh
 ```
 

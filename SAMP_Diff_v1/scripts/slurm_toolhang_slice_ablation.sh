@@ -16,6 +16,7 @@ test -x "$PYTHON" || { echo '[ERROR] Set SAMP_PYTHON to the correct environment 
 export PYTHONPATH="$PWD:${PYTHONPATH:-}"
 export PYTHONUNBUFFERED=1
 export HYDRA_FULL_ERROR=1
+export TRAIN_ONLY="${TRAIN_ONLY:-0}"
 export MUJOCO_GL="${MUJOCO_GL:-osmesa}"
 export PYOPENGL_PLATFORM="${PYOPENGL_PLATFORM:-osmesa}"
 
@@ -33,13 +34,15 @@ flock -n 9 || { echo "[ERROR] $RUN_NAME already has an active job"; exit 1; }
 
 # Fail before loading the full replay buffer if simulator/GPU support is absent.
 "$PYTHON" - <<'PY'
-import torch, robosuite
-from robosuite.environments.base import REGISTERED_ENVS
-assert 'ToolHang' in REGISTERED_ENVS, 'ToolHang is not registered in this environment'
+import os, torch
+if os.environ.get('TRAIN_ONLY') != '1':
+    import robosuite
+    from robosuite.environments.base import REGISTERED_ENVS
+    assert 'ToolHang' in REGISTERED_ENVS, 'ToolHang is not registered in this environment'
 x = torch.randn(2, 10, 16, device='cuda', requires_grad=True)
 torch.fft.fft(x, dim=-1).abs().mean().backward()
 torch.cuda.synchronize()
-print('[ENV]', robosuite.__version__, torch.__version__, torch.cuda.get_device_name(0))
+print('[ENV]', torch.__version__, torch.cuda.get_device_name(0), 'train_only=', os.environ.get('TRAIN_ONLY'))
 PY
 
 if [[ ! -f "$MANIFEST" ]]; then
@@ -55,6 +58,7 @@ ARGS=(--dataset "$DATASET" --manifest "$MANIFEST" --output "$OUTPUT"
       --stored-actions-absolute --epochs 5000 --seed 42
       --batch-size 64 --n-envs 4 --rollout-every 50 --checkpoint-every 50 --device cuda:0)
 if [[ -n "${BASELINE_CONFIG:-}" ]]; then ARGS+=(--baseline-config "$BASELINE_CONFIG"); fi
+if [[ "$TRAIN_ONLY" == 1 ]]; then ARGS+=(--train-only); fi
 if [[ -f "$OUTPUT/checkpoints/latest.ckpt" ]]; then ARGS+=(--resume); fi
 echo "[RUN] $RUN_NAME"
 echo "[OUTPUT] $OUTPUT"

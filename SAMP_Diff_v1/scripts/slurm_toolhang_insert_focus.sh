@@ -13,10 +13,11 @@ export SAMP_PYTHON="${SAMP_PYTHON:-$HOME/.conda/envs/samp-robodiff310/bin/python
 export PYTHONPATH="$PWD:${PYTHONPATH:-}"
 export MUJOCO_GL="${MUJOCO_GL:-osmesa}"
 export PYOPENGL_PLATFORM="${PYOPENGL_PLATFORM:-osmesa}"
-export RUN_NAME="${RUN_NAME:-toolhang_native_insert_focus_seed42_v3}"
+export RUN_NAME="${RUN_NAME:-toolhang_native_insert_focus_seed42_v3_trainonly}"
 [[ "$RUN_NAME" =~ ^[a-zA-Z0-9_.-]+$ ]] || { echo '[ERROR] invalid RUN_NAME'; exit 1; }
 export DATASET="${DATASET:-$PWD/data/robomimic/datasets/tool_hang/ph/low_dim_abs.hdf5}"
-export MANIFEST="${MANIFEST:-$PWD/data/insertion_windows/${RUN_NAME}.json}"
+export MANIFEST="${MANIFEST:-$PWD/data/insertion_windows/toolhang_native_insert_windows_v1.json}"
+export TRAIN_ONLY="${TRAIN_ONLY:-1}"
 export SLICE_VARIANT=insert_focus
 export BALANCE_FRACTION="${BALANCE_FRACTION:-0.10}"
 export ALLOW_WEAK_SLICES=0
@@ -25,6 +26,11 @@ mkdir -p "$PWD/data/insertion_windows/.locks"
 exec 8>"$PWD/data/insertion_windows/.locks/${RUN_NAME}.lock"
 flock -n 8 || { echo '[ERROR] another job is preparing these windows'; exit 1; }
 if [[ ! -f "$MANIFEST" ]]; then
+  if [[ "$TRAIN_ONLY" == 1 ]]; then
+    echo '[ERROR] Train-only requires the native insertion manifest prepared on the LAB machine.'
+    echo "Upload it to: $MANIFEST (no dataset reconversion required)"
+    exit 1
+  fi
   "$SAMP_PYTHON" -u scripts/prepare_toolhang_insertion_windows.py \
     --dataset "$DATASET" --output "$MANIFEST" --stored-actions-absolute
 fi

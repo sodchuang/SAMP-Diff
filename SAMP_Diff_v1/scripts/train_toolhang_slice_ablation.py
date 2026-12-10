@@ -86,7 +86,7 @@ def build_config(args):
         cfg.data_split.seed = args.seed
         cfg.training.device = args.device
         cfg.training.num_epochs = args.epochs
-        cfg.training.rollout_every = args.rollout_every
+        cfg.training.rollout_every = None if args.train_only else args.rollout_every
         cfg.training.checkpoint_every = args.checkpoint_every
         cfg.training.resume = args.resume
         cfg.training.resume_from_path = (str(pathlib.Path(args.output).expanduser().resolve() / 'checkpoints/latest.ckpt')
@@ -118,6 +118,8 @@ def main():
     parser.add_argument('--batch-size', type=int, default=64)
     parser.add_argument('--n-envs', type=int, default=4)
     parser.add_argument('--rollout-every', type=int, default=50)
+    parser.add_argument('--train-only', action='store_true',
+                        help='Do not construct simulator workers or run environment eval; evaluate checkpoints elsewhere.')
     parser.add_argument('--checkpoint-every', type=int, default=50)
     parser.add_argument('--device', default='cuda:0')
     parser.add_argument('--resume', action='store_true')
@@ -143,6 +145,8 @@ def main():
         if not checkpoint.is_file() or not protocol.is_file():
             raise FileNotFoundError('resume requires latest.ckpt and sampling_protocol.json')
         saved = json.loads(protocol.read_text(encoding='utf-8'))
+        if saved.get('train_only', False) != args.train_only:
+            raise ValueError('resume protocol mismatch: train_only; use a new run name')
         legacy_fraction = float(saved.get('variant') == 'balanced')
         if saved.get('effective_balance_fraction', legacy_fraction) != record['effective_balance_fraction']:
             raise ValueError('resume protocol mismatch: effective_balance_fraction; use a NEW run for a new recipe')
