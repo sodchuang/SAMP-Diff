@@ -800,24 +800,38 @@ class SampNet(nn.Module):
         freq_split_high: int,
         sigma: float,
         sigma_high: float,
+        fresh_rows=None,
     ) -> torch.Tensor:
         """Apply one frequency-band warm-start schedule."""
         horizon = coeffs.shape[1]
         fl = min(max(0, int(freq_split_low)), horizon)
         fh = min(max(fl, int(freq_split_high)), horizon)
-        mid = coeffs[:, fl:fh] + sigma * torch.randn_like(coeffs[:, fl:fh])
+        def band(values, scale):
+            # Reuse the same Gaussian draw: switching one row must not shift
+            # the random stream for other rows, action groups or later chunks.
+            noise = torch.randn_like(values)
+            warm = values + scale * noise
+            if fresh_rows is None:
+                return warm
+            return torch.where(fresh_rows[:, None, None], noise, warm)
+
+        mid = band(coeffs[:, fl:fh], sigma)
         if sigma_high < 0:
             pre = torch.randn_like(coeffs[:, :fl])
             post = torch.randn_like(coeffs[:, fh:])
         else:
-            pre = coeffs[:, :fl] + sigma_high * torch.randn_like(coeffs[:, :fl])
-            post = coeffs[:, fh:] + sigma_high * torch.randn_like(coeffs[:, fh:])
+            pre = band(coeffs[:, :fl], sigma_high)
+            post = band(coeffs[:, fh:], sigma_high)
         return torch.cat([pre, mid, post], dim=1)
 
-    def spectral_prior(self, prev_actions: torch.Tensor) -> torch.Tensor:
+    def spectral_prior(self, prev_actions: torch.Tensor, fresh_xyz=None) -> torch.Tensor:
         """Build a full-DCT prior with optional action-group parameters."""
         coeffs = self.full_dct(prev_actions)
         groups = self.action_group_spectral_params
+        if fresh_xyz is not None and (
+                not groups or list(groups.get('translation', {}).get('indices', [])) != [0, 1, 2]
+                or fresh_xyz.dtype != torch.bool or fresh_xyz.shape != (coeffs.shape[0],)):
+            raise ValueError('expected translation [0,1,2] and one boolean XYZ gate per sample')
         if not groups:
             return self._frequency_prior(
                 coeffs,
@@ -847,6 +861,7 @@ class SampNet(nn.Module):
                 cfg.get("freq_split_high", self.freq_split_high),
                 cfg.get("sigma", self.sigma),
                 cfg.get("sigma_high", self.sigma_high),
+                fresh_rows=fresh_xyz if name == 'translation' else None,
             )
 
         remaining = sorted(set(range(self.trajectory_dim)).difference(assigned))

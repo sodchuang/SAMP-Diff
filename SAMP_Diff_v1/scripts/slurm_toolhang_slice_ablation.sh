@@ -31,6 +31,10 @@ test -f "$DATASET" || { echo "[ERROR] dataset not found: $DATASET"; exit 1; }
 mkdir -p "$PWD/data/outputs/slice_ablation/.locks"
 exec 9>"$PWD/data/outputs/slice_ablation/.locks/${RUN_NAME}.lock"
 flock -n 9 || { echo "[ERROR] $RUN_NAME already has an active job"; exit 1; }
+if [[ "$SLICE_VARIANT" == insert_xyz_reset && -e "$OUTPUT" ]]; then
+  echo "[ERROR] V5 requires a fresh RUN_NAME; refusing to resume or overwrite $OUTPUT"
+  exit 1
+fi
 
 # Fail before loading the full replay buffer if simulator/GPU support is absent.
 "$PYTHON" - <<'PY'
@@ -59,8 +63,9 @@ ARGS=(--dataset "$DATASET" --manifest "$MANIFEST" --output "$OUTPUT"
       --batch-size 64 --n-envs 4 --rollout-every 50 --checkpoint-every 50 --device cuda:0)
 if [[ -n "${BASELINE_CONFIG:-}" ]]; then ARGS+=(--baseline-config "$BASELINE_CONFIG"); fi
 if [[ "$TRAIN_ONLY" == 1 ]]; then ARGS+=(--train-only); fi
+if [[ "$SLICE_VARIANT" == insert_xyz_reset ]]; then ARGS+=(--n-test-vis "${N_TEST_VIS:-0}"); fi
 if [[ -f "$OUTPUT/checkpoints/latest.ckpt" ]]; then ARGS+=(--resume); fi
 echo "[RUN] $RUN_NAME"
 echo "[OUTPUT] $OUTPUT"
-echo '[NOTE] This compares sampling only. No online phase labels or profile switching.'
+echo "[VARIANT] $SLICE_VARIANT supplement=$BALANCE_FRACTION"
 exec "$PYTHON" -u scripts/train_toolhang_slice_ablation.py "${ARGS[@]}"

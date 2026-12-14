@@ -66,7 +66,7 @@ class InsertionFocusedDataset(BaseLowdimDataset):
         sampler = InsertionFocusedSampler(mask, self.fraction, self.seed)
         print(f'[Insertion focus] train_windows={len(mask)} verified_focus={sum(mask)} '
               f'original={1-self.fraction:.0%} focus_supplement={self.fraction:.0%}; '
-              'same epoch length; no policy/phase/history changes')
+              'same epoch length; unchanged action chunks')
         if self.audit_dir:
             destination = pathlib.Path(self.audit_dir)
             destination.mkdir(parents=True, exist_ok=True)

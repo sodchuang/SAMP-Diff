@@ -1,5 +1,48 @@
 # ToolHang insertion-focus pilot (no trained improvement claim)
 
+## Opt-in V5: XYZ history reset vs the V3 sampling control
+
+The sampling-only discussion below describes V3. V5 changes **only the XYZ
+source rule** relative to the same native insert_focus run. Use matching
+sampling fraction (default 0.10), train/eval mode, seed and epoch budget.
+V5 is not a fix to scoring and has no demonstrated success-rate gain yet.
+
+From SAMP_Diff_v1, after preparing the same verified manifest described below:
+
+```bash
+export INSERT_XYZ_RESET=1 TRAIN_ONLY=1 PREPARE_ONLY=0 BALANCE_FRACTION=0.10
+export MANIFEST="$PWD/data/insertion_windows/toolhang_native_insert_windows_v1.json"
+sbatch --account=ChingWenMa scripts/slurm_toolhang_insert_focus.sh
+```
+
+Slurm creates a fresh toolhang_xyz_v5_seed42_JOBID output. It refuses an existing
+directory. TRAIN_ONLY=0 enables the original 50-episode rollout every 50 epochs
+on a simulator-capable host; V5 defaults to N_TEST_VIS=0. For V3 unset
+INSERT_XYZ_RESET and give a fresh RUN_NAME before submitting. Update the lab
+checkout too: V5 checkpoints include a required, non-trainable gate buffer.
+
+For a CPU config preview use scripts/train_toolhang_slice_ablation.py with
+--variant insert_xyz_reset --stored-actions-absolute --train-only --dry-run
+and --dataset, --manifest, --output (new scratch path, not the training output).
+Full manifest digest verification still happens when the dataset is instantiated.
+
+Calibration uses training demos only, up to 48 frames **before** each verified
+anchor. For raw EEF XYZ and absolute finger separation the box uses the
+2.5th/97.5th percentiles with 10 mm XYZ and 3 mm width margins. This is a
+pilot proxy, not a measured frame-to-hole transform. The same rule uses only
+the last available observation at each decision, never the future event label.
+The first chunk remains cold. On later hits, only XYZ starts from standard
+Gaussian DCT coefficients. The new prediction still updates the history buffer.
+Outside the box normal history resumes; rotation, gripper and RNG draws are
+unchanged for identical inputs. No success predicate or action clamp changed.
+
+Inspect sampling_protocol.json → xyz_gate.frame_audit. Compare approach hits
+with early and later hits: high later rates suggest confusing hanging with
+insertion. These are training-frame diagnostics, not rollout rates. Check
+test/insert_xyz_reset_chunks_SEED in lab eval_log.json for actual overrides.
+Compare Insert and Full at matched epochs with identical environment seeds,
+policy seed and n_envs. Keep the same evaluation mode for both training arms.
+
 ## Confirmed evidence vs hypotheses
 
 The user's50-episode results report baseline epoch1750: grasp/lift100%,

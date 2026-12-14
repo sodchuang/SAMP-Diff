@@ -361,6 +361,8 @@ class RobomimicLowdimRunner(BaseLowdimRunner):
         all_video_paths = [None] * n_inits
         all_rewards = [None] * n_inits
         all_stage_flags = [None] * n_inits
+        xyz_reset_counts = np.zeros(n_inits, dtype=np.int64)
+        track_xyz_reset = False
         all_stack_flags = [None] * n_inits
 
         for chunk_idx in range(n_chunks):
@@ -413,6 +415,10 @@ class RobomimicLowdimRunner(BaseLowdimRunner):
                 # device_transfer
                 np_action_dict = dict_apply(action_dict,
                     lambda x: x.detach().to('cpu').numpy())
+
+                if self.is_tool_hang and 'insert_xyz_reset' in np_action_dict:
+                    track_xyz_reset = True
+                    xyz_reset_counts[this_global_slice] += np_action_dict['insert_xyz_reset'][this_local_slice]
 
                 # handle latency_steps, we discard the first n_latency_steps actions
                 # to simulate latency
@@ -524,6 +530,8 @@ class RobomimicLowdimRunner(BaseLowdimRunner):
             log_data[prefix+f'sim_max_reward_{seed}'] = max_reward
             log_data[prefix+f'sim_final_reward_{seed}'] = final_reward
             log_data[prefix+f'sim_stable_reward_{seed}'] = stable_reward
+            if track_xyz_reset:
+                log_data[prefix+f'insert_xyz_reset_chunks_{seed}'] = int(xyz_reset_counts[i])
 
             flags = all_stage_flags[i]
             if flags is not None and bool(flags.get('available', False)):

@@ -21,6 +21,7 @@ from diffusion_policy.model.common.normalizer import LinearNormalizer
 from diffusion_policy.policy.base_lowdim_policy import BaseLowdimPolicy
 from diffusion_policy.model.SAMP.samp_net import SampNet
 from diffusion_policy.common.fixed_phase_prior import FixedPhasePrior
+from diffusion_policy.common.toolhang_xyz_gate import ToolHangXYZGate
 from diffusion_policy.utils.flow.flow_matchers import (
     ConditionalFlowMatcher,
     TorchFlowMatcher,
@@ -81,6 +82,7 @@ class SampLowdimPolicy(BaseLowdimPolicy):
         obs_as_local_cond: bool = False,
         pred_action_steps_only: bool = False,
         oa_step_convention: bool = False,
+        toolhang_xyz_bounds=None,
         **kwargs,
     ):
         super().__init__()
@@ -120,6 +122,18 @@ class SampLowdimPolicy(BaseLowdimPolicy):
                 "history_training_mode must be 'legacy_shift' or 'aligned', "
                 f"got {history_training_mode!r}"
             )
+
+        self.toolhang_xyz_gate = None
+        if toolhang_xyz_bounds is not None:
+            groups = self._history_groups()
+            if (self.fixed_phase_prior is not None or self.history_training_mode != 'aligned'
+                    or action_dim != 10 or obs_dim != 53 or not oa_step_convention
+                    or not groups or not groups['translation'].get('use_history', True)
+                    or list(groups['translation']['indices']) != [0, 1, 2]
+                    or not groups['rotation'].get('use_history', True)
+                    or self._fresh_history_indices() != [9]):
+                raise ValueError('V5 requires aligned ToolHang XYZ/rotation history and fresh gripper')
+            self.toolhang_xyz_gate = ToolHangXYZGate(toolhang_xyz_bounds)
 
         # condition dimension = To * obs_dim (flattened obs window)
         condition_dim = n_obs_steps * obs_dim
@@ -510,6 +524,14 @@ class SampLowdimPolicy(BaseLowdimPolicy):
     # Inference
     # ------------------------------------------------------------------
 
+    def _toolhang_source(self, raw_obs, prev_actions):
+        fresh_xyz = self.toolhang_xyz_gate(raw_obs, self.n_obs_steps)
+        source = self.samp_net.spectral_prior(prev_actions, fresh_xyz=fresh_xyz)
+        # Supplying source_prior bypasses SampNet's usual fresh gripper branch.
+        indices = self._fresh_history_indices()
+        source[:, :, indices] = torch.randn_like(source[:, :, indices])
+        return source, fresh_xyz
+
     def predict_action(self, obs_dict: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
         """Generate action prediction from observation.
 
@@ -544,6 +566,11 @@ class SampLowdimPolicy(BaseLowdimPolicy):
             reference = nobs.new_zeros(B, self.samp_net.horizon, self.action_dim)
             aligned, valid, phase, contexts = self.fixed_phase_prior.prepare(obs_dict, reference)
             source_prior = self.fixed_phase_prior.source(aligned, valid, phase, self.samp_net.full_dct)
+            fresh_action_indices = None
+
+        fresh_xyz = None
+        if self.toolhang_xyz_gate is not None and prev_actions is not None:
+            source_prior, fresh_xyz = self._toolhang_source(obs_dict['obs'], prev_actions)
             fresh_action_indices = None
 
         # ---- sample ----
@@ -585,10 +612,15 @@ class SampLowdimPolicy(BaseLowdimPolicy):
             else:
                 action_pred[:, start:end] = action
 
-        return {
+        result = {
             'action': action,
             'action_pred': action_pred,
         }
+        if self.toolhang_xyz_gate is not None:
+            # First chunk is already cold; count only actual warm-start overrides.
+            result['insert_xyz_reset'] = (fresh_xyz if fresh_xyz is not None else
+                                          torch.zeros(B, dtype=torch.bool, device=device))
+        return result
 
     def reset(self):
         """Clear warm-start buffer (call between episodes)."""
@@ -644,6 +676,8 @@ class SampLowdimPolicy(BaseLowdimPolicy):
                 raise ValueError('fixed-phase training requires history_training_mode=aligned')
             source_prior = self.fixed_phase_prior.source(
                 prev_actions, batch['history_valid_mask'], batch['phase_id'], self.samp_net.full_dct)
+        elif self.toolhang_xyz_gate is not None:
+            source_prior, _ = self._toolhang_source(batch['obs'], prev_actions)
 
         # ---- loss ----
         loss = self.samp_net(

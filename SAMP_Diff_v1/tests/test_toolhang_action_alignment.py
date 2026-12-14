@@ -39,7 +39,7 @@ class ActionAlignmentTests(unittest.TestCase):
         normalizer = types.SimpleNamespace(normalize=lambda x:x,unnormalize=lambda x:x)
         policy = types.SimpleNamespace(normalizer={'obs':normalizer,'action':normalizer},
             n_obs_steps=2,n_action_steps=8,obs_dim=53,action_dim=10,
-            fixed_phase_prior=None,flow_matcher=None,num_inference_steps=6,
+            fixed_phase_prior=None,toolhang_xyz_gate=None,flow_matcher=None,num_inference_steps=6,
             pred_action_steps_only=False,oa_step_convention=True,
             samp_net=types.SimpleNamespace(eval=lambda:None,sample=lambda **kwargs:plan),
             _build_history_prior=lambda **kwargs:(None,None,[]),
